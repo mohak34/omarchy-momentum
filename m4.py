@@ -6,6 +6,8 @@ resident between clicks. Standard library only, so there is nothing to build.
 
     m4.py status                 print the headphone settings and audio output
     m4.py set <setting> <value>  change one setting, then print the new state
+    m4.py release-mic            stop every app recording from the headphones
+                                 and put them back in music mode
 
 Settings: noise adaptive|custom|off, transparency 0-100, anti-wind
 off|auto|max, auto-off never|15|30|60, and on|off for bass-boost, speech,
@@ -117,6 +119,8 @@ class State(TypedDict, total=False):
     touch: bool | None
     autoOff: int | None
     firmware: str | None
+    # Apps recording from the headphones' mic.
+    mic: list[str]
 
 
 def timed_out(*_: object) -> None:
@@ -131,7 +135,7 @@ def main(argv: list[str]) -> int:
         out: Any = run(argv)
         code = 0
     except (M4Error, OSError) as e:
-        out = {"error": str(e), "connected": False, "output": output()}
+        out = {"error": str(e), "connected": False, "output": output(), "mic": mic()}
         code = 1
     print(json.dumps(out))
     return code
@@ -141,16 +145,19 @@ def run(argv: list[str]) -> State:
     match argv:
         case ["status"]:
             return status()
+        case ["release-mic"]:
+            release_mic()
+            return status()
         case ["set", name, value]:
             with Session() as s:
                 apply(s, name, value)
                 return read(s)
-    raise M4Error("usage: m4.py status | set <setting> <value>")
+    raise M4Error("usage: m4.py status | set <setting> <value> | release-mic")
 
 
 def status() -> State:
     if not address():
-        return {"connected": False, "output": output()}
+        return {"connected": False, "output": output(), "mic": mic()}
     with Session() as s:
         return read(s)
 
@@ -163,6 +170,7 @@ def read(s: "Session") -> State:
     state: State = {
         "connected": True,
         "output": output(s.address),
+        "mic": mic(s.address),
         "battery": s.byte(BATTERY),
         "noise": "off"
         if not anc
@@ -403,6 +411,75 @@ def output(mac: str | None = None) -> Output:
         "rate": rate,
         "format": fmt,
     }
+
+
+def recorders(mac: str | None = None) -> dict[str, str]:
+    """Streams recording from the headphones' mic, as PipeWire node id to app
+    name. WirePlumber's own bluez_* loopback streams are left out."""
+    try:
+        sources = json.loads(pa(["--format=json", "list", "sources"]))
+        streams = json.loads(pa(["--format=json", "list", "source-outputs"]))
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+        return {}
+    mics = {
+        s["index"]
+        for s in sources
+        if s.get("properties", {}).get("media.class") == "Audio/Source"
+        and bluez(s.get("properties", {}), mac)
+    }
+    return {
+        str(props.get("object.id")): str(
+            props.get("application.name")
+            or props.get("application.process.binary")
+            or "unknown app"
+        )
+        for o in streams
+        if o.get("source") in mics
+        and not str((props := o.get("properties", {})).get("node.name", "")).startswith(
+            "bluez_"
+        )
+    }
+
+
+def mic(mac: str | None = None) -> list[str]:
+    return sorted(set(recorders(mac).values()))
+
+
+def release_mic() -> None:
+    """Disconnect every recorder, then switch to the best music profile at
+    once. WirePlumber would switch back on its own after its restore timeout,
+    but not when it is stuck in call mode."""
+    # pw-cli rather than pactl kill-source-output, which only reaches apps on
+    # the PulseAudio protocol, not native PipeWire or ALSA ones like Hex.
+    for node in recorders():
+        subprocess.run(
+            ["pw-cli", "destroy", node], capture_output=True, timeout=5, check=False
+        )
+    try:
+        cards = json.loads(pa(["--format=json", "list", "cards"]))
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as e:
+        raise M4Error("could not read the audio devices") from e
+    for card in cards:
+        if not bluez(card.get("properties", {})):
+            continue
+        profiles: dict[str, Any] = card.get("profiles", {})
+        music = [
+            name
+            for name, p in profiles.items()
+            if name.startswith("a2dp") and p.get("available")
+        ]
+        if not music:
+            continue
+        best = max(music, key=lambda name: profiles[name].get("priority", 0))
+        if card.get("active_profile", "").startswith("a2dp"):
+            continue
+        pa(["set-card-profile", card["name"], best])
+
+
+def bluez(props: dict[str, Any], mac: str | None = None) -> bool:
+    if mac:
+        return str(props.get("api.bluez5.address", "")).upper() == mac.upper()
+    return props.get("device.api") == "bluez5"
 
 
 def pa(args: list[str]) -> str:

@@ -13,6 +13,8 @@ import "Model.js" as Model
 // setting: dragging the slider sends only the latest value once the previous
 // command returns. Nothing polls: the headphones are read when the panel
 // opens and when they connect or disconnect, which Bluetooth reports itself.
+// The one exception is the resume-after-calls watcher, which runs only while
+// its switch is on.
 Panel {
   id: root
   moduleName: "mohak34.momentum"
@@ -30,6 +32,8 @@ Panel {
   property real wheelAccumulator: 0
 
   readonly property bool connected: !!m4 && m4.connected
+  // Saved in this widget's shell.json entry. Off unless turned on.
+  readonly property bool resumeAfterCalls: !!settings && settings.resumeAfterCalls === true
   readonly property bool linked: (Bluetooth.devices ? Bluetooth.devices.values : []).some(function(d) {
     return d.connected && String(d.name).toUpperCase().indexOf("MOMENTUM 4") >= 0
   })
@@ -71,6 +75,14 @@ Panel {
     setProc.running = true
   }
 
+  function setResumeAfterCalls(on) {
+    if (!bar || !bar.shell || typeof bar.shell.updateEntryInline !== "function") return
+    var entry = { id: moduleName }
+    for (var key in settings) if (key !== "id") entry[key] = settings[key]
+    entry.resumeAfterCalls = on
+    bar.shell.updateEntryInline(moduleName, entry)
+  }
+
   function setTransparency(v) { send("transparency", Math.max(0, Math.min(100, Math.round(v)))) }
 
   function cycleNoise() { if (connected) send("noise", Model.nextNoise(m4.noise)) }
@@ -106,6 +118,12 @@ Panel {
       onStreamFinished: if (!root.hasQueue) root.handle(text)
     }
     onExited: Qt.callLater(root.flush)
+  }
+
+  // Presses play on what call mode paused, see m4.py resume-after-calls.
+  Process {
+    running: root.resumeAfterCalls
+    command: root.helper.concat(["resume-after-calls"])
   }
 
   implicitWidth: button.implicitWidth
@@ -218,6 +236,31 @@ Panel {
             bordered: true
             enabled: !setProc.running
             onClicked: root.releaseMic()
+          }
+        }
+
+        // Needs only PipeWire, so it shows without the settings connection.
+        Item {
+          width: parent.width
+          implicitHeight: resumeToggle.trackHeight + Style.space(6)
+
+          Text {
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: "Resume music after calls"
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.body
+          }
+
+          ToggleSwitch {
+            id: resumeToggle
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            checked: root.resumeAfterCalls
+            foreground: root.foreground
+            onToggled: root.setResumeAfterCalls(!root.resumeAfterCalls)
           }
         }
 

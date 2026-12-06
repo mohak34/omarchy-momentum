@@ -2,12 +2,15 @@
 """Talk to Sennheiser Momentum 4 headphones and print one JSON object.
 
 The bar widget runs this once per action or refresh, so nothing stays
-resident between clicks. Standard library only, so there is nothing to build.
+resident between clicks, except resume-after-calls while its switch is on.
+Standard library only, so there is nothing to build.
 
     m4.py status                 print the headphone settings and audio output
     m4.py set <setting> <value>  change one setting, then print the new state
     m4.py release-mic            stop every app recording from the headphones
                                  and put them back in music mode
+    m4.py resume-after-calls     run until killed, pressing play on the media
+                                 players call mode paused once it ends
 
 Settings: noise adaptive|custom|off, transparency 0-100, anti-wind
 off|auto|max, auto-off never|15|30|60, and on|off for bass-boost, speech,
@@ -32,6 +35,7 @@ import socket
 import struct
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal, Self, TypedDict
@@ -129,6 +133,9 @@ def timed_out(*_: object) -> None:
 
 # The panel skips refreshes while a run is in flight, so a run must never hang.
 def main(argv: list[str]) -> int:
+    if argv == ["resume-after-calls"]:
+        resume_after_calls()
+        return 0
     signal.signal(signal.SIGALRM, timed_out)
     signal.alarm(DEADLINE)
     try:
@@ -152,7 +159,9 @@ def run(argv: list[str]) -> State:
             with Session() as s:
                 apply(s, name, value)
                 return read(s)
-    raise M4Error("usage: m4.py status | set <setting> <value> | release-mic")
+    raise M4Error(
+        "usage: m4.py status | set <setting> <value> | release-mic | resume-after-calls"
+    )
 
 
 def status() -> State:
@@ -474,6 +483,104 @@ def release_mic() -> None:
         if card.get("active_profile", "").startswith("a2dp"):
             continue
         pa(["set-card-profile", card["name"], best])
+
+
+def resume_after_calls() -> None:
+    """Media players pause when the headphones go into call mode and stay
+    paused after it. Note who was playing when an app opened the mic or call
+    mode began, and press play on them once music mode is back."""
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    events = subprocess.Popen(["pactl", "subscribe"], stdout=subprocess.PIPE, text=True)
+    mode = headphone_mode()
+    # Players can pause before call mode shows up, so the list taken when the
+    # mic opened counts too, if it is recent.
+    opened, at = set[str](), 0.0
+    paused = set[str]()
+    try:
+        assert events.stdout
+        for line in events.stdout:
+            if line.startswith("Event 'new' on source-output") and mode == "music":
+                opened, at = playing(), time.monotonic()
+            elif " on card #" in line:
+                now = headphone_mode()
+                if now == "call" and mode != "call":
+                    recent = opened if time.monotonic() - at < 5 else set()
+                    paused = recent | playing()
+                elif now == "music" and mode == "call" and paused:
+                    # Give the players a moment to find the music output again.
+                    time.sleep(1)
+                    for name in paused - playing():
+                        mpris(["call", name, *PLAYER, "Play"])
+                    paused = set()
+                elif now is None:
+                    paused = set()
+                mode = now
+    finally:
+        events.terminate()
+
+
+PLAYER = ["/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player"]
+
+
+def headphone_mode() -> Literal["music", "call"] | None:
+    """The Bluetooth headphones' mode, or None when none are connected."""
+    try:
+        cards = json.loads(pa(["--format=json", "list", "cards"]))
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+        return None
+    for card in cards:
+        if bluez(card.get("properties", {})):
+            profile = card.get("active_profile", "")
+            if profile.startswith("headset"):
+                return "call"
+            if profile.startswith("a2dp"):
+                return "music"
+    return None
+
+
+def playing() -> set[str]:
+    """D-Bus names of the media players playing right now."""
+    try:
+        names = json.loads(
+            mpris(
+                [
+                    "call",
+                    "org.freedesktop.DBus",
+                    "/org/freedesktop/DBus",
+                    "org.freedesktop.DBus",
+                    "ListNames",
+                ]
+            )
+        )["data"][0]
+    except (json.JSONDecodeError, KeyError, IndexError, TypeError):
+        return set()
+    out = set()
+    # playerctld stands in for other players, so playing it too would double up.
+    for name in names:
+        if not name.startswith("org.mpris.MediaPlayer2.") or name.endswith(
+            ".playerctld"
+        ):
+            continue
+        try:
+            state = json.loads(mpris(["get-property", name, *PLAYER, "PlaybackStatus"]))
+        except json.JSONDecodeError:
+            continue
+        if state.get("data") == "Playing":
+            out.add(name)
+    return out
+
+
+def mpris(args: list[str]) -> str:
+    try:
+        return subprocess.run(
+            ["busctl", "--user", "--json=short", *args],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
 
 
 def bluez(props: dict[str, Any], mac: str | None = None) -> bool:

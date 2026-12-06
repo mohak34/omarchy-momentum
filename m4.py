@@ -490,7 +490,12 @@ def resume_after_calls() -> None:
     paused after it. Note who was playing when an app opened the mic or call
     mode began, and press play on them once music mode is back."""
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    events = subprocess.Popen(["pactl", "subscribe"], stdout=subprocess.PIPE, text=True)
+    # The shell can SIGKILL this watcher; --pdeathsig makes pactl exit with it.
+    events = subprocess.Popen(
+        ["setpriv", "--pdeathsig", "TERM", "pactl", "subscribe"],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
     mode = headphone_mode()
     # Players can pause before call mode shows up, so the list taken when the
     # mic opened counts too, if it is recent.

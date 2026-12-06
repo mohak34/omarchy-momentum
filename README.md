@@ -14,6 +14,7 @@ In the panel:
 - **Anti-wind:** Off, Auto or Max.
 - **Sound, Behaviour, Auto power off:** the same switches as the Sennheiser app. Settings your firmware does not have are hidden.
 - **Mic:** when an app records from the headphones, they switch to call mode and sound worse until it stops. The panel names the app, or says they are stuck in call mode with nothing recording. Release cuts every app off the headphone mic and switches straight back to music mode. The app can open the mic again next time you talk to it.
+- **Resume music after calls:** off by default. Call mode pauses your music or video, and it stays paused afterwards. With this switch on, the widget notes what was playing when call mode started and presses play on it once music mode is back.
 
 ## Requirements
 
@@ -27,7 +28,7 @@ omarchy plugin add https://github.com/mohak34/omarchy-momentum.git --yes
 omarchy plugin enable mohak34.momentum
 ```
 
-Nothing to build. The widget runs `m4.py`, a standard-library Python script that reads or changes the headphones once and exits, so nothing stays running between clicks. Nothing polls either: it reads the headphones when you open the panel and once when they connect.
+Nothing to build. The widget runs `m4.py`, a standard-library Python script that reads or changes the headphones once and exits, so nothing stays running between clicks. The one exception is the resume switch: while it is on, `m4.py resume-after-calls` runs in the background, waiting for audio events. Nothing polls either: it reads the headphones when you open the panel and once when they connect.
 
 From a terminal:
 
@@ -35,6 +36,7 @@ From a terminal:
 python3 ~/.config/omarchy/plugins/mohak34.momentum/m4.py status
 python3 ~/.config/omarchy/plugins/mohak34.momentum/m4.py set noise adaptive
 python3 ~/.config/omarchy/plugins/mohak34.momentum/m4.py release-mic
+python3 ~/.config/omarchy/plugins/mohak34.momentum/m4.py resume-after-calls
 ```
 
 ## Not supported

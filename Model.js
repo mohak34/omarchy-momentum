@@ -71,6 +71,14 @@ function status(state, error) {
   return state.connected ? "Not the audio output" : "Not connected"
 }
 
+// Who is recording from the headphones' mic, or that they are stuck in call
+// mode with nobody recording. Empty when there is nothing to release.
+function mic(state) {
+  if (!state || !state.mic) return ""
+  if (state.mic.length) return "Mic in use by " + state.mic.join(", ")
+  return state.output && state.output.call ? "Call mode with nothing recording" : ""
+}
+
 function rate(hz) {
   return hz ? (hz / 1000) + " kHz" : ""
 }

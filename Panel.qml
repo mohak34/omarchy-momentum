@@ -64,6 +64,13 @@ Panel {
     setProc.running = true
   }
 
+  // Needs no headphone connection, only PipeWire, so it skips the queue.
+  function releaseMic() {
+    if (setProc.running) return
+    setProc.command = helper.concat(["release-mic"])
+    setProc.running = true
+  }
+
   function setTransparency(v) { send("transparency", Math.max(0, Math.min(100, Math.round(v)))) }
 
   function cycleNoise() { if (connected) send("noise", Model.nextNoise(m4.noise)) }
@@ -177,6 +184,41 @@ Panel {
           font.family: root.fontFamily
           font.pixelSize: Style.font.bodySmall
           wrapMode: Text.Wrap
+        }
+
+        // Apps that keep the mic open hold the headphones in call mode.
+        Item {
+          visible: Model.mic(root.m4) !== ""
+          width: parent.width
+          implicitHeight: Math.max(micText.implicitHeight, releaseButton.implicitHeight)
+
+          Text {
+            id: micText
+            anchors.left: parent.left
+            anchors.right: releaseButton.left
+            anchors.rightMargin: Style.space(8)
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: Model.mic(root.m4)
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.Wrap
+          }
+
+          Button {
+            id: releaseButton
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            text: "Release"
+            fontSize: Style.font.caption
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+            verticalPadding: Style.spacing.controlPaddingY
+            bordered: true
+            enabled: !setProc.running
+            onClicked: root.releaseMic()
+          }
         }
 
         Column {

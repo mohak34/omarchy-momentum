@@ -13,6 +13,7 @@ In the panel:
 - **Transparency:** how much outside sound comes through in Custom mode, from Blocked (full noise cancelling) to Let in.
 - **Anti-wind:** Off, Auto or Max.
 - **Sound, Behaviour, Auto power off:** the same switches as the Sennheiser app. Settings your firmware does not have are hidden.
+- **Mic:** when an app records from the headphones, they switch to call mode and sound worse until it stops. The panel names the app, or says they are stuck in call mode with nothing recording. Release cuts every app off the headphone mic and switches straight back to music mode. The app can open the mic again next time you talk to it.
 
 ## Requirements
 
@@ -33,6 +34,7 @@ From a terminal:
 ```sh
 python3 ~/.config/omarchy/plugins/mohak34.momentum/m4.py status
 python3 ~/.config/omarchy/plugins/mohak34.momentum/m4.py set noise adaptive
+python3 ~/.config/omarchy/plugins/mohak34.momentum/m4.py release-mic
 ```
 
 ## Not supported

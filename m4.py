@@ -505,7 +505,9 @@ def resume_after_calls() -> None:
         assert events.stdout
         for line in events.stdout:
             if line.startswith("Event 'new' on source-output") and mode == "music":
-                opened, at = playing(), time.monotonic()
+                # A second app opening the mic must not wipe the first list.
+                kept = opened if time.monotonic() - at < 5 else set()
+                opened, at = kept | playing(), time.monotonic()
             elif " on card #" in line:
                 now = headphone_mode()
                 if now == "call" and mode != "call":
@@ -514,9 +516,11 @@ def resume_after_calls() -> None:
                 elif now == "music" and mode == "call" and paused:
                     # Give the players a moment to find the music output again.
                     time.sleep(1)
-                    for name in paused - playing():
-                        mpris(["call", name, *PLAYER, "Play"])
-                    paused = set()
+                    now = headphone_mode()
+                    if now == "music":
+                        for name in paused - playing():
+                            mpris(["call", name, *PLAYER, "Play"])
+                        paused = set()
                 elif now is None:
                     paused = set()
                 mode = now
@@ -528,13 +532,16 @@ PLAYER = ["/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player"]
 
 
 def headphone_mode() -> Literal["music", "call"] | None:
-    """The Bluetooth headphones' mode, or None when none are connected."""
+    """The Momentum 4's mode, or None when it is not connected."""
+    mac = address()
+    if not mac:
+        return None
     try:
         cards = json.loads(pa(["--format=json", "list", "cards"]))
     except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
         return None
     for card in cards:
-        if bluez(card.get("properties", {})):
+        if bluez(card.get("properties", {}), mac):
             profile = card.get("active_profile", "")
             if profile.startswith("headset"):
                 return "call"

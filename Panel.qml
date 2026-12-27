@@ -68,10 +68,11 @@ Panel {
     setProc.running = true
   }
 
-  // Needs no headphone connection, only PipeWire, so it skips the queue.
-  function releaseMic() {
+  // release-mic or unmute-mic. They need no headphone connection, only
+  // PipeWire, so they skip the queue.
+  function runMic(action) {
     if (setProc.running) return
-    setProc.command = helper.concat(["release-mic"])
+    setProc.command = helper.concat([action])
     setProc.running = true
   }
 
@@ -205,38 +206,16 @@ Panel {
         }
 
         // Apps that keep the mic open hold the headphones in call mode.
-        Item {
-          visible: Model.mic(root.m4) !== ""
-          width: parent.width
-          implicitHeight: Math.max(micText.implicitHeight, releaseButton.implicitHeight)
+        Notice {
+          text: Model.mic(root.m4)
+          action: "Release"
+          onClicked: root.runMic("release-mic")
+        }
 
-          Text {
-            id: micText
-            anchors.left: parent.left
-            anchors.right: releaseButton.left
-            anchors.rightMargin: Style.space(8)
-            anchors.verticalCenter: parent.verticalCenter
-            textFormat: Text.PlainText
-            text: Model.mic(root.m4)
-            color: root.foreground
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.bodySmall
-            wrapMode: Text.Wrap
-          }
-
-          Button {
-            id: releaseButton
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            text: "Release"
-            fontSize: Style.font.caption
-            foreground: root.foreground
-            fontFamily: root.fontFamily
-            verticalPadding: Style.spacing.controlPaddingY
-            bordered: true
-            enabled: !setProc.running
-            onClicked: root.releaseMic()
-          }
+        Notice {
+          text: root.m4 && root.m4.micMuted ? "Mic is muted" : ""
+          action: "Unmute"
+          onClicked: root.runMic("unmute-mic")
         }
 
         // Needs only PipeWire, so it shows without the settings connection.
@@ -395,6 +374,46 @@ Panel {
       strokeWidth: -1
       scale: Qt.size(size / 24, size / 24)
       PathSvg { path: "M0 3v18h24V3zm13.209 1.659c-1.428.548-2.799 1.757-3.905 4.182-.321.703-.925 2.062-1.2 2.67-2.224 4.882-3.364 5.932-6.72 5.932V4.35H13.15c.184-.011.235.25.06.309zm9.428 1.894V19.65H10.851c-.181.005-.227-.25-.055-.309 1.427-.548 2.798-1.757 3.904-4.182.321-.703.926-2.062 1.2-2.67 2.22-4.882 3.36-5.932 6.716-5.932z" }
+    }
+  }
+
+  // A line of text with the button that fixes it, hidden while text is empty.
+  component Notice: Item {
+    id: notice
+    property string text: ""
+    property string action: ""
+    signal clicked()
+
+    visible: text !== ""
+    width: parent.width
+    implicitHeight: Math.max(noticeText.implicitHeight, noticeButton.implicitHeight)
+
+    Text {
+      id: noticeText
+      anchors.left: parent.left
+      anchors.right: noticeButton.left
+      anchors.rightMargin: Style.space(8)
+      anchors.verticalCenter: parent.verticalCenter
+      textFormat: Text.PlainText
+      text: notice.text
+      color: root.foreground
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.bodySmall
+      wrapMode: Text.Wrap
+    }
+
+    Button {
+      id: noticeButton
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      text: notice.action
+      fontSize: Style.font.caption
+      foreground: root.foreground
+      fontFamily: root.fontFamily
+      verticalPadding: Style.spacing.controlPaddingY
+      bordered: true
+      enabled: !setProc.running
+      onClicked: notice.clicked()
     }
   }
 

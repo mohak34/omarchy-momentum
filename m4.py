@@ -9,6 +9,7 @@ Standard library only, so there is nothing to build.
     m4.py set <setting> <value>  change one setting, then print the new state
     m4.py release-mic            stop every app recording from the headphones
                                  and put them back in music mode
+    m4.py unmute-mic             unmute the headphones' mic
     m4.py resume-after-calls     run until killed, pressing play on the media
                                  players call mode paused once it ends
 
@@ -125,6 +126,7 @@ class State(TypedDict, total=False):
     firmware: str | None
     # Apps recording from the headphones' mic.
     mic: list[str]
+    micMuted: bool
 
 
 def timed_out(*_: object) -> None:
@@ -142,7 +144,13 @@ def main(argv: list[str]) -> int:
         out: Any = run(argv)
         code = 0
     except (M4Error, OSError) as e:
-        out = {"error": str(e), "connected": False, "output": output(), "mic": mic()}
+        out = {
+            "error": str(e),
+            "connected": False,
+            "output": output(),
+            "mic": mic(),
+            "micMuted": mic_muted(),
+        }
         code = 1
     print(json.dumps(out))
     return code
@@ -155,18 +163,27 @@ def run(argv: list[str]) -> State:
         case ["release-mic"]:
             release_mic()
             return status()
+        case ["unmute-mic"]:
+            unmute_mic()
+            return status()
         case ["set", name, value]:
             with Session() as s:
                 apply(s, name, value)
                 return read(s)
     raise M4Error(
-        "usage: m4.py status | set <setting> <value> | release-mic | resume-after-calls"
+        "usage: m4.py status | set <setting> <value> | release-mic | unmute-mic"
+        " | resume-after-calls"
     )
 
 
 def status() -> State:
     if not address():
-        return {"connected": False, "output": output(), "mic": mic()}
+        return {
+            "connected": False,
+            "output": output(),
+            "mic": mic(),
+            "micMuted": mic_muted(),
+        }
     with Session() as s:
         return read(s)
 
@@ -180,6 +197,7 @@ def read(s: "Session") -> State:
         "connected": True,
         "output": output(s.address),
         "mic": mic(s.address),
+        "micMuted": mic_muted(s.address),
         "battery": s.byte(BATTERY),
         "noise": "off"
         if not anc
@@ -422,20 +440,48 @@ def output(mac: str | None = None) -> Output:
     }
 
 
+def headphone_mics(mac: str | None = None) -> list[dict[str, Any]]:
+    try:
+        sources = json.loads(pa(["--format=json", "list", "sources"]))
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+        return []
+    return [
+        s
+        for s in sources
+        if s.get("properties", {}).get("media.class") == "Audio/Source"
+        and bluez(s.get("properties", {}), mac)
+    ]
+
+
+def silent(source: dict[str, Any]) -> bool:
+    """The headphones mute by sending a mic volume of 0, not a mute flag."""
+    volume = source.get("volume", {})
+    return bool(source.get("mute")) or (
+        bool(volume) and all(c.get("value") == 0 for c in volume.values())
+    )
+
+
+def mic_muted(mac: str | None = None) -> bool:
+    return any(silent(s) for s in headphone_mics(mac))
+
+
+def unmute_mic() -> None:
+    """Taking the headphones off during a call mutes them. If the call ends
+    before they are back on, PipeWire keeps the 0 for every later call."""
+    for source in headphone_mics():
+        if silent(source):
+            pa(["set-source-mute", source["name"], "0"])
+            pa(["set-source-volume", source["name"], "100%"])
+
+
 def recorders(mac: str | None = None) -> dict[str, str]:
     """Streams recording from the headphones' mic, as PipeWire node id to app
     name. WirePlumber's own bluez_* loopback streams are left out."""
     try:
-        sources = json.loads(pa(["--format=json", "list", "sources"]))
         streams = json.loads(pa(["--format=json", "list", "source-outputs"]))
     except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
         return {}
-    mics = {
-        s["index"]
-        for s in sources
-        if s.get("properties", {}).get("media.class") == "Audio/Source"
-        and bluez(s.get("properties", {}), mac)
-    }
+    mics = {s["index"] for s in headphone_mics(mac)}
     return {
         str(props.get("object.id")): str(
             props.get("application.name")
